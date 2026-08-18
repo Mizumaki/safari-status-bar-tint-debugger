@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Safari Status Bar Tint Debugger</title>
+<script>
+// ---- Query param handling (shared by head + body scripts) ----
+const DEFAULTS = {
+  theme: 'CC1111',
+  bodyBg: '006CFF',
+  mainBg: 'FFFFFF',
+
+  top: '',
+  topBg: 'ffcc33',
+  topOffset: '0',
+  topW: '100%',
+  topH: '6',
+  topOpacity: '1',
+  topNone: '',
+  topInvisible: '',
+  topNoPtr: '',
+  topShift: '',
+  topClip: '',
+  topMargin: '',
+  topScale: '',
+
+  bottom: '',
+  bottomBg: '34c759',
+  bottomOffset: '0',
+  bottomW: '100%',
+  bottomH: '6',
+  bottomOpacity: '1',
+  bottomNone: '',
+  bottomInvisible: '',
+  bottomNoPtr: '',
+  bottomShift: '',
+  bottomClip: '',
+  bottomMargin: '',
+  bottomScale: '',
+};
+
+const params = new URLSearchParams(location.search);
+
+// theme / bodyBg / mainBg are opt-in: an absent param means the declaration
+// is not emitted at all, so their getters return null instead of a default
+const OPTIONAL = ['theme', 'bodyBg', 'mainBg'];
+
+function get(key) {
+  const v = params.get(key);
+  if (v !== null && v.trim() !== '') return v.trim();
+  return OPTIONAL.indexOf(key) !== -1 ? null : DEFAULTS[key];
+}
+
+// "ff0000" -> "#ff0000"; anything else (named colors, rgb(), transparent) passes through
+function cssColor(v) {
+  v = (v || '').trim();
+  if (/^[0-9a-fA-F]+$/.test(v) && [3, 4, 6, 8].includes(v.length)) return '#' + v;
+  return v;
+}
+
+// "60" -> "60px"; "100%", "50vw", "env(safe-area-inset-top)" pass through
+function cssLen(v) {
+  v = (v || '').trim();
+  return /^-?\d*\.?\d+$/.test(v) ? v + 'px' : v;
+}
+
+function truthy(v) {
+  return v === '1' || v === 'true' || v === 'on';
+}
+
+// Negate a CSS length: "6" -> "-6px"; non-numeric values go through calc()
+function negLen(v) {
+  const len = cssLen(v);
+  return /^\d/.test(len) ? '-' + len : 'calc(-1 * ' + len + ')';
+}
+
+// Resolve a value-getter into the CSS custom properties. Shared by this head
+// script (URL params, before first paint) and the editor (live edits).
+function applyVars(v) {
+  const s = document.documentElement.style;
+  const safeBg = (val, fb) =>
+    (window.CSS && CSS.supports && !CSS.supports('background', val)) ? fb : val;
+  // null = not specified: the var is removed, so `background: var(--…)`
+  // (no fallback) resolves to its initial value, i.e. no declaration
+  const setBg = (prop, val, def) => {
+    if (val == null) s.removeProperty(prop);
+    else s.setProperty(prop, safeBg(cssColor(val), cssColor(def)));
+  };
+  setBg('--body-bg', v('bodyBg'), DEFAULTS.bodyBg);
+  setBg('--main-bg', v('mainBg'), DEFAULTS.mainBg);
+  for (const prefix of ['top', 'bottom']) {
+    s.setProperty('--' + prefix + '-bg', safeBg(cssColor(v(prefix + 'Bg')), cssColor(DEFAULTS[prefix + 'Bg'])));
+    s.setProperty('--' + prefix + '-offset', cssLen(v(prefix + 'Offset')));
+    s.setProperty('--' + prefix + '-w', cssLen(v(prefix + 'W')));
+    s.setProperty('--' + prefix + '-h', cssLen(v(prefix + 'H')));
+    s.setProperty('--' + prefix + '-opacity', v(prefix + 'Opacity'));
+    s.setProperty('--' + prefix + '-display',
+      (!truthy(v(prefix)) || truthy(v(prefix + 'None'))) ? 'none' : 'flex');
+    s.setProperty('--' + prefix + '-visibility', truthy(v(prefix + 'Invisible')) ? 'hidden' : 'visible');
+    s.setProperty('--' + prefix + '-pe', truthy(v(prefix + 'NoPtr')) ? 'none' : 'auto');
+    // shift out by own height (translate) and/or collapse to zero area (scale)
+    const tf = [];
+    if (truthy(v(prefix + 'Shift'))) tf.push('translateY(' + (prefix === 'top' ? '-' : '') + '100%)');
+    if (truthy(v(prefix + 'Scale'))) tf.push('scaleY(0)');
+    s.setProperty('--' + prefix + '-transform', tf.length ? tf.join(' ') : 'none');
+    s.setProperty('--' + prefix + '-clip', truthy(v(prefix + 'Clip')) ? 'inset(100%)' : 'none');
+    // layout-level shift out by own height via negative margin
+    s.setProperty('--' + prefix + '-margin', truthy(v(prefix + 'Margin')) ? negLen(v(prefix + 'H')) : '0px');
+  }
+}
+
+// Add, update, or remove the theme-color meta. Called here synchronously so
+// Safari sees it before first paint; called again on live edits.
+// The sentinel value "none" removes the meta (the default is a real color).
+function applyThemeMeta(theme) {
+  let m = document.querySelector('meta[name="theme-color"]');
+  if (theme && theme !== 'none') {
+    if (!m) {
+      m = document.createElement('meta');
+      m.name = 'theme-color';
+      document.head.appendChild(m);
+    }
+    m.content = cssColor(theme);
+  } else if (m) {
+    m.remove();
+  }
+}
+
+applyThemeMeta(get('theme'));
+applyVars(get);
+</script>
+<style>
+  * { box-sizing: border-box; }
+  html {
+    -webkit-text-size-adjust: 100%;
+    --fg: #fff;
+    --fg-dim: rgba(255, 255, 255, .72);
+    --chip-bg: rgba(255, 255, 255, .16);
+    --input-bg: rgba(255, 255, 255, .16);
+    --panel-bg: rgba(255, 255, 255, .08);
+    --line: rgba(255, 255, 255, .28);
+    --btn-bg: #fff;
+    --btn-fg: #111;
+  }
+  html.on-light {
+    --fg: #1c1c1e;
+    --fg-dim: rgba(0, 0, 0, .6);
+    --chip-bg: rgba(0, 0, 0, .08);
+    --input-bg: rgba(0, 0, 0, .08);
+    --panel-bg: rgba(0, 0, 0, .04);
+    --line: rgba(0, 0, 0, .18);
+    --btn-bg: #1c1c1e;
+    --btn-fg: #fff;
+  }
+  /* Safari 26+: let the browser pick the text color against the effective
+     main background (--main-eff, an opaque color composited in JS).
+     Overrides the JS-driven on-light fallback above. */
+  @supports (color: contrast-color(red)) {
+    html, html.on-light {
+      --contrast: contrast-color(var(--main-eff, var(--main-bg, #FFFFFF)));
+      --fg: var(--contrast);
+      --fg-dim: color-mix(in srgb, var(--contrast) 72%, transparent);
+      --chip-bg: color-mix(in srgb, var(--contrast) 15%, transparent);
+      --input-bg: color-mix(in srgb, var(--contrast) 15%, transparent);
+      --panel-bg: color-mix(in srgb, var(--contrast) 7%, transparent);
+      --line: color-mix(in srgb, var(--contrast) 26%, transparent);
+      --btn-bg: var(--contrast);
+      --btn-fg: contrast-color(var(--contrast));
+    }
+  }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    color: var(--fg);
+    background: var(--body-bg);
+  }
+  main {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 110px 20px 52px;
+    background: var(--main-bg);
+  }
+  a { color: var(--fg); }
+
+  /* ---- Fixed test elements ---- */
+  .fixed-box {
+    position: fixed;
+    left: 0;
+    z-index: 100;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #topBox {
+    top: var(--top-offset, 0px);
+    width: var(--top-w, 100%);
+    height: var(--top-h, 6px);
+    background: var(--top-bg, #ffcc33);
+    opacity: var(--top-opacity, 1);
+    display: var(--top-display, flex);
+    visibility: var(--top-visibility, visible);
+    pointer-events: var(--top-pe, auto);
+    transform: var(--top-transform, none);
+    clip-path: var(--top-clip, none);
+    margin-top: var(--top-margin, 0px);
+  }
+  #bottomBox {
+    bottom: var(--bottom-offset, 0px);
+    width: var(--bottom-w, 100%);
+    height: var(--bottom-h, 6px);
+    background: var(--bottom-bg, #34c759);
+    opacity: var(--bottom-opacity, 1);
+    display: var(--bottom-display, flex);
+    visibility: var(--bottom-visibility, visible);
+    pointer-events: var(--bottom-pe, auto);
+    transform: var(--bottom-transform, none);
+    clip-path: var(--bottom-clip, none);
+    margin-bottom: var(--bottom-margin, 0px);
+  }
+
+  /* ---- Hero ---- */
+  .hero { text-align: center; margin: 0 0 56px; }
+  h1 { font-size: 30px; font-weight: 700; margin: 0 0 10px; letter-spacing: -.01em; }
+  .sub {
+    color: var(--fg-dim);
+    font-size: 14px;
+    line-height: 1.55;
+    margin: 0 auto 24px;
+    max-width: 38em;
+  }
+  .actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 0 0 18px; }
+  button {
+    font-size: 15px;
+    padding: 12px 22px;
+    border-radius: 12px;
+    border: none;
+    background: var(--chip-bg);
+    color: var(--fg);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.primary { background: var(--btn-bg); color: var(--btn-fg); font-weight: 600; }
+  button:active { opacity: .7; }
+  .urlbar {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    word-break: break-all;
+    text-align: left;
+    background: #333;
+    color: #e8e8e8;
+    border-radius: 12px;
+    padding: 13px 16px;
+  }
+
+  /* ---- Sections ---- */
+  section { margin: 0 0 52px; }
+  h2 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+  #fixedChanged { font-size: 12px; font-weight: 600; color: #ff3b30; margin-left: 8px; }
+  .section-note { color: var(--fg-dim); font-size: 13px; line-height: 1.5; margin: 0 0 18px; }
+
+  .grid { display: grid; gap: 14px; }
+  .cols3 { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .cols2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+
+  .mini-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--fg-dim);
+    margin: 0 0 6px;
+  }
+  .opt-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  input[type="text"]:disabled { opacity: .45; }
+
+  /* ---- Inputs ---- */
+  input[type="text"] {
+    width: 100%;
+    height: 44px;
+    font-size: 16px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 10px;
+    background: var(--input-bg);
+    color: var(--fg);
+    font-family: ui-monospace, Menlo, monospace;
+  }
+  input[type="text"]::placeholder { color: var(--fg-dim); }
+  input[type="text"]:focus { outline: 2px solid var(--fg-dim); }
+  .color-input { display: flex; gap: 8px; }
+  .color-input input[type="text"] { flex: 1; min-width: 0; }
+  input[type="color"] {
+    flex: none;
+    width: 54px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    border-radius: 10px;
+    background: var(--input-bg);
+    cursor: pointer;
+  }
+  input[type="color"]::-webkit-color-swatch-wrapper { padding: 4px; }
+  input[type="color"]::-webkit-color-swatch { border: none; border-radius: 7px; }
+
+  /* ---- Fixed element panels ---- */
+  .panel {
+    background: var(--panel-bg);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px;
+  }
+  .panel h3 {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  input[type="range"]:disabled { opacity: .45; }
+  .switch input:disabled + i { opacity: .45; }
+  .sign-group { display: flex; gap: 6px; }
+  .sign-group input { flex: 1; min-width: 0; }
+  button.sign { flex: none; width: 44px; height: 44px; padding: 0; font-size: 18px; font-weight: 600; border-radius: 10px; }
+  button:disabled { opacity: .45; cursor: default; }
+  .dims { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0 0; }
+  .opacity-row { display: flex; align-items: center; gap: 12px; margin: 16px 0 2px; }
+  .opacity-row .mini-label { margin: 0; }
+  .opacity-row input[type="range"] { flex: 1; accent-color: var(--fg); height: 44px; margin: 0; }
+  .opacity-row output {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+    min-width: 2.6em;
+    text-align: right;
+  }
+  .switches { margin-top: 14px; }
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+    cursor: pointer;
+  }
+  code {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 12.5px;
+    background: var(--chip-bg);
+    color: var(--fg);
+    border-radius: 6px;
+    padding: 3px 7px;
+  }
+  .switch { position: relative; display: inline-block; width: 47px; height: 28px; flex: none; }
+  .switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+  .switch i {
+    position: absolute;
+    inset: 0;
+    border-radius: 14px;
+    background: var(--chip-bg);
+    transition: background .18s;
+    pointer-events: none;
+  }
+  .switch i::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+    transition: transform .18s;
+  }
+  .switch input:checked + i { background: #30d158; }
+  .switch input:checked + i::after { transform: translateX(19px); }
+
+
+  /* ---- Example code ---- */
+  pre {
+    margin: 0;
+    background: #333;
+    color: #e8e8e8;
+    border-radius: 14px;
+    padding: 16px 18px;
+    overflow-x: auto;
+  }
+  pre code {
+    background: none;
+    color: inherit;
+    padding: 0;
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+
+  /* ---- Param reference ---- */
+  details { font-size: 13px; color: var(--fg-dim); line-height: 1.6; }
+  details summary { font-weight: 600; font-size: 18px; color: var(--fg); cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; margin-top: 12px; }
+  th, td { border: none; border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; }
+  th { color: var(--fg-dim); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; }
+  td { font-family: ui-monospace, Menlo, monospace; word-break: break-all; color: var(--fg); }
+
+  /* ---- Scroll test ---- */
+  .spacer-section {
+    min-height: 70vh;
+    border-radius: 16px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, .9);
+    font-weight: 600;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .3);
+  }
+  footer { text-align: center; font-size: 12px; color: var(--fg-dim); }
+</style>
+</head>
+<body>
+
+<div id="topBox" class="fixed-box"></div>
+
+<main id="main">
+  <header class="hero">
+    <h1>Safari Status Bar Tint Debugger</h1>
+    <p class="sub">
+      Every control applies instantly and is synced to the URL below, so any state is
+      shareable. Reload to verify which color Safari picks for its bars on first paint.
+    </p>
+    <div class="actions">
+      <button type="button" id="reloadBtn" class="primary">&#8635;&nbsp; Reload</button>
+      <button type="button" id="copyBtn">Copy URL</button>
+      <button type="button" id="resetBtn">Reset</button>
+    </div>
+    <div class="urlbar" id="currentUrl"></div>
+  </header>
+
+  <form id="panel">
+    <section>
+      <h2>Page Colors</h2>
+      <p class="section-note">
+        Hex without <code>#</code> (URL-safe), CSS color names, or any CSS background value.
+        Each toggle controls whether the declaration is emitted at all — off means
+        no meta tag / no background property.
+      </p>
+      <div class="grid cols3">
+        <div>
+          <span class="mini-label opt-label">
+            <span>meta theme-color</span>
+            <span class="switch"><input type="checkbox" name="themeOn"><i></i></span>
+          </span>
+          <div class="color-input">
+            <input type="text" name="theme">
+            <input type="color" data-for="theme">
+          </div>
+        </div>
+        <div>
+          <span class="mini-label opt-label">
+            <span>body background</span>
+            <span class="switch"><input type="checkbox" name="bodyBgOn"><i></i></span>
+          </span>
+          <div class="color-input">
+            <input type="text" name="bodyBg">
+            <input type="color" data-for="bodyBg">
+          </div>
+        </div>
+        <div>
+          <span class="mini-label opt-label">
+            <span>main background</span>
+            <span class="switch"><input type="checkbox" name="mainBgOn"><i></i></span>
+          </span>
+          <div class="color-input">
+            <input type="text" name="mainBg">
+            <input type="color" data-for="mainBg">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Fixed Elements <span id="fixedChanged" hidden>changed — reload to check Safari&#8217;s pick</span></h2>
+      <p class="section-note">
+        The bars pinned to the viewport edges. Toggle an element to render it at all.
+      </p>
+      <div class="grid cols2" id="elementSlot"></div>
+    </section>
+  </form>
+
+  <section>
+    <h2>Example Code</h2>
+    <p class="section-note">Minimal markup reproducing the current state.</p>
+    <pre><code id="exampleCode"></code></pre>
+  </section>
+
+  <section>
+    <details>
+      <summary>URL Parameters</summary>
+      <table>
+        <thead><tr><th>param</th><th>meaning</th><th>default</th></tr></thead>
+        <tbody>
+          <tr><td>theme</td><td>meta theme-color; absent = no meta tag</td><td>off (CC1111 when on)</td></tr>
+          <tr><td>bodyBg</td><td>body background; absent = not set</td><td>off (006CFF when on)</td></tr>
+          <tr><td>mainBg</td><td>main background; absent = not set</td><td>off (FFFFFF when on)</td></tr>
+          <tr><td>top / bottom</td><td>render the fixed element; absent = not rendered</td><td>off</td></tr>
+          <tr><td>topBg / bottomBg</td><td>fixed element background</td><td>ffcc33 / 34c759</td></tr>
+          <tr><td>topOffset / bottomOffset</td><td>CSS top / bottom (number = px)</td><td>0</td></tr>
+          <tr><td>topW / bottomW</td><td>width (number = px)</td><td>100%</td></tr>
+          <tr><td>topH / bottomH</td><td>height (number = px)</td><td>6</td></tr>
+          <tr><td>topOpacity / bottomOpacity</td><td>opacity 0–1</td><td>1</td></tr>
+          <tr><td>topNone / bottomNone</td><td>1 = display:none</td><td>off</td></tr>
+          <tr><td>topInvisible / bottomInvisible</td><td>1 = visibility:hidden</td><td>off</td></tr>
+          <tr><td>topNoPtr / bottomNoPtr</td><td>1 = pointer-events:none</td><td>off</td></tr>
+          <tr><td>topShift / bottomShift</td><td>1 = transform: translateY(-100% / 100%) — shift out by own height</td><td>off</td></tr>
+          <tr><td>topClip / bottomClip</td><td>1 = clip-path: inset(100%)</td><td>off</td></tr>
+          <tr><td>topMargin / bottomMargin</td><td>1 = margin-top / margin-bottom: -height (layout-level shift)</td><td>off</td></tr>
+          <tr><td>topScale / bottomScale</td><td>1 = transform: scaleY(0)</td><td>off</td></tr>
+        </tbody>
+      </table>
+      <p>Example: <code>?theme=ff0000&amp;topBg=00ff00&amp;topH=100&amp;bottomNone=1</code></p>
+    </details>
+  </section>
+
+  <section>
+    <h2>Scroll Test</h2>
+    <div class="spacer-section" style="background:linear-gradient(160deg,#5e35b1,#1e88e5)">Scroll section 1</div>
+    <div class="spacer-section" style="background:linear-gradient(160deg,#00897b,#7cb342)">Scroll section 2</div>
+    <div class="spacer-section" style="background:linear-gradient(160deg,#f4511e,#fdd835)">Scroll section 3</div>
+    <div class="spacer-section" style="background:linear-gradient(160deg,#37474f,#90a4ae)">Scroll section 4</div>
+  </section>
+
+  <footer>
+    by <a href="https://github.com/Mizumaki/safari-status-bar-tint-debugger">Mizumaki/safari-status-bar-tint-debugger</a>
+  </footer>
+</main>
+
+<div id="bottomBox" class="fixed-box"></div>
+
+<script>
+(function () {
+  // ---- DOM builder helpers (no innerHTML — param values are untrusted) ----
+  function make(tag, props, children) {
+    const node = document.createElement(tag);
+    if (props) for (const k of Object.keys(props)) {
+      if (k === 'className') node.className = props[k];
+      else if (k === 'textContent') node.textContent = props[k];
+      else node.setAttribute(k, props[k]);
+    }
+    if (children) for (const c of children) node.appendChild(c);
+    return node;
+  }
+
+  const form = document.getElementById('panel');
+  const mainEl = document.getElementById('main');
+  const topBox = document.getElementById('topBox');
+  const bottomBox = document.getElementById('bottomBox');
+
+  // ---- Build the two fixed-element panels ----
+  function dimField(labelText, name, numeric, signable) {
+    const attrs = { type: 'text', name: name };
+    if (numeric) attrs.inputmode = 'decimal';
+    const input = make('input', attrs);
+    const kids = [make('span', { className: 'mini-label', textContent: labelText })];
+    if (signable) {
+      // iOS's decimal pad has no minus key — provide a sign toggle instead
+      const btn = make('button', { type: 'button', className: 'sign', textContent: '±', 'data-sign-for': name });
+      btn.addEventListener('click', function () {
+        const v = input.value.trim() || DEFAULTS[name];
+        input.value = v.charAt(0) === '-' ? v.slice(1) : '-' + v;
+        refresh();
+      });
+      kids.push(make('div', { className: 'sign-group' }, [input, btn]));
+    } else {
+      kids.push(input);
+    }
+    return make('label', null, kids);
+  }
+  function switchRow(codeText, name) {
+    return make('label', { className: 'switch-row' }, [
+      make('code', { textContent: codeText }),
+      make('span', { className: 'switch' }, [
+        make('input', { type: 'checkbox', name: name }),
+        make('i'),
+      ]),
+    ]);
+  }
+
+  const slot = document.getElementById('elementSlot');
+  for (const prefix of ['top', 'bottom']) {
+    slot.appendChild(make('div', { className: 'panel' }, [
+      make('h3', null, [
+        make('span', { textContent: prefix === 'top' ? 'Top Fixed Element' : 'Bottom Fixed Element' }),
+        make('span', { className: 'switch' }, [
+          make('input', { type: 'checkbox', name: prefix }),
+          make('i'),
+        ]),
+      ]),
+      make('div', null, [
+        make('span', { className: 'mini-label', textContent: 'background' }),
+        make('div', { className: 'color-input' }, [
+          make('input', { type: 'text', name: prefix + 'Bg' }),
+          make('input', { type: 'color', 'data-for': prefix + 'Bg' }),
+        ]),
+      ]),
+      make('div', { className: 'dims' }, [
+        dimField(prefix === 'top' ? 'top' : 'bottom', prefix + 'Offset', true, true),
+        dimField('width', prefix + 'W'),
+        dimField('height', prefix + 'H', true),
+      ]),
+      make('div', { className: 'opacity-row' }, [
+        make('span', { className: 'mini-label', textContent: 'opacity' }),
+        make('input', { type: 'range', name: prefix + 'Opacity', min: '0', max: '1', step: '0.05' }),
+        make('output'),
+      ]),
+      make('div', { className: 'switches' }, [
+        switchRow('display: none', prefix + 'None'),
+        switchRow('visibility: hidden', prefix + 'Invisible'),
+        switchRow('pointer-events: none', prefix + 'NoPtr'),
+        switchRow('transform: translateY(' + (prefix === 'top' ? '-' : '') + '100%)', prefix + 'Shift'),
+        switchRow('clip-path: inset(100%)', prefix + 'Clip'),
+        switchRow('margin-' + prefix + ': -height', prefix + 'Margin'),
+        switchRow('transform: scaleY(0)', prefix + 'Scale'),
+      ]),
+    ]));
+  }
+
+  // ---- Form value access ----
+  // "topBg" belongs to element "top", etc.; the master keys themselves don't
+  function elementOf(key) {
+    if (key !== 'top' && key.indexOf('top') === 0) return 'top';
+    if (key !== 'bottom' && key.indexOf('bottom') === 0) return 'bottom';
+    return null;
+  }
+  function formVal(key) {
+    const el = form.elements[key];
+    if (!el) return DEFAULTS[key];
+    if (el.type === 'checkbox') return el.checked ? '1' : '';
+    if (OPTIONAL.indexOf(key) !== -1 && !form.elements[key + 'On'].checked) return null;
+    const v = el.value.trim();
+    return v === '' ? DEFAULTS[key] : v;
+  }
+
+  // ---- Color swatch <-> text sync ----
+  const probe = make('div');
+  probe.style.display = 'none';
+  document.body.appendChild(probe);
+  function toHex6(cssValue) {
+    probe.style.color = '';
+    probe.style.color = cssValue;
+    if (!probe.style.color) return null;
+    const m = getComputedStyle(probe).color.match(/[\d.]+/g);
+    if (!m || (m.length > 3 && Number(m[3]) === 0)) return null;
+    return '#' + m.slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('');
+  }
+  function syncSwatch(name) {
+    const swatch = form.querySelector('input[type="color"][data-for="' + name + '"]');
+    if (!swatch) return;
+    const hex = toHex6(cssColor(form.elements[name].value.trim() || DEFAULTS[name]));
+    if (hex) swatch.value = hex;
+    swatch.style.opacity = (hex && !form.elements[name].disabled) ? '' : '.35';
+  }
+  form.querySelectorAll('input[type="color"]').forEach(swatch => {
+    swatch.addEventListener('input', () => {
+      form.elements[swatch.dataset.for].value = swatch.value.slice(1);
+      refresh();
+    });
+  });
+
+  // ---- Readable text colors: the content sits on main, which composites
+  //      over body, which composites over the white canvas ----
+  function compositeOver(el, base) {
+    const m = getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
+    if (!m) return base;
+    let [r, g, b, a] = m.map(Number);
+    if (a === undefined) a = 1;
+    return [r * a + base[0] * (1 - a), g * a + base[1] * (1 - a), b * a + base[2] * (1 - a)];
+  }
+  function luminance(rgb) {
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  }
+
+  // ---- Example code generator ----
+  function exampleCode() {
+    const lines = [];
+    const theme = formVal('theme');
+    lines.push('<head>');
+    if (theme && theme !== 'none') lines.push('  <meta name="theme-color" content="' + cssColor(theme) + '">');
+    lines.push('</head>');
+    const bodyBg = formVal('bodyBg');
+    lines.push(bodyBg == null ? '<body>' : '<body style="background: ' + cssColor(bodyBg) + ';">');
+    const mainBg = formVal('mainBg');
+    lines.push(mainBg == null ? '  <main>…</main>' : '  <main style="background: ' + cssColor(mainBg) + ';">…</main>');
+    for (const prefix of ['top', 'bottom']) {
+      if (!truthy(formVal(prefix))) continue;
+      const side = prefix === 'top' ? 'top' : 'bottom';
+      const props = [
+        'position: fixed',
+        side + ': ' + cssLen(formVal(prefix + 'Offset')),
+        'width: ' + cssLen(formVal(prefix + 'W')),
+        'height: ' + cssLen(formVal(prefix + 'H')),
+        'background: ' + cssColor(formVal(prefix + 'Bg')),
+      ];
+      if (formVal(prefix + 'Opacity') !== '1') props.push('opacity: ' + formVal(prefix + 'Opacity'));
+      if (truthy(formVal(prefix + 'None'))) props.push('display: none');
+      if (truthy(formVal(prefix + 'Invisible'))) props.push('visibility: hidden');
+      if (truthy(formVal(prefix + 'NoPtr'))) props.push('pointer-events: none');
+      const tf = [];
+      if (truthy(formVal(prefix + 'Shift'))) tf.push('translateY(' + (prefix === 'top' ? '-' : '') + '100%)');
+      if (truthy(formVal(prefix + 'Scale'))) tf.push('scaleY(0)');
+      if (tf.length) props.push('transform: ' + tf.join(' '));
+      if (truthy(formVal(prefix + 'Clip'))) props.push('clip-path: inset(100%)');
+      if (truthy(formVal(prefix + 'Margin'))) props.push('margin-' + side + ': ' + negLen(formVal(prefix + 'H')));
+      lines.push('  <div style="' + props.join('; ') + ';"></div>');
+    }
+    lines.push('</body>');
+    return lines.join('\n');
+  }
+  const codeEl = document.getElementById('exampleCode');
+
+  // ---- URL sync (debounced: Safari throws SecurityError beyond ~100
+  //      replaceState calls per 30s, which a dragged slider would exceed) ----
+  const currentUrl = document.getElementById('currentUrl');
+  function formQueryString() {
+    const p = new URLSearchParams();
+    for (const key of Object.keys(DEFAULTS)) {
+      const el = form.elements[key];
+      if (!el) continue;
+      if (OPTIONAL.indexOf(key) !== -1) {
+        // presence of the param == the toggle is on
+        if (form.elements[key + 'On'].checked) p.set(key, el.value.trim() || DEFAULTS[key]);
+        continue;
+      }
+      if (key === 'top' || key === 'bottom') {
+        if (el.checked) p.set(key, '1');
+        continue;
+      }
+      const owner = elementOf(key);
+      if (owner && !form.elements[owner].checked) continue;
+      const v = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value.trim();
+      if (v !== '' && v !== DEFAULTS[key]) p.set(key, v);
+    }
+    return p.toString();
+  }
+  // Safari samples fixed elements for its tint at load, so edits here only
+  // take effect after a reload — compare against the state loaded from the URL
+  function elementState() {
+    const parts = [];
+    for (const key of Object.keys(DEFAULTS)) {
+      const owner = elementOf(key);
+      if (key !== 'top' && key !== 'bottom' && !owner) continue;
+      const el = form.elements[key];
+      if (!el) continue;
+      if (!owner) { parts.push(key + '=' + (el.checked ? '1' : '')); continue; }
+      if (!form.elements[owner].checked) continue;
+      parts.push(key + '=' + (el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value.trim()));
+    }
+    return parts.join('&');
+  }
+
+  function syncUrl() {
+    const qs = formQueryString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+    currentUrl.textContent = location.href;
+  }
+  let syncTimer = null;
+  function scheduleSync() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncUrl, 200);
+  }
+
+  // ---- Live refresh: apply the form to the page and (debounced) the URL ----
+  function refresh(sync) {
+    for (const key of OPTIONAL) {
+      const on = form.elements[key + 'On'].checked;
+      form.elements[key].disabled = !on;
+      const sw = form.querySelector('input[type="color"][data-for="' + key + '"]');
+      if (sw) sw.disabled = !on;
+    }
+    for (const key of Object.keys(DEFAULTS)) {
+      const owner = elementOf(key);
+      if (!owner) continue;
+      const on = form.elements[owner].checked;
+      form.elements[key].disabled = !on;
+      const sw = form.querySelector('input[type="color"][data-for="' + key + '"]');
+      if (sw) sw.disabled = !on;
+      const sb = form.querySelector('button[data-sign-for="' + key + '"]');
+      if (sb) sb.disabled = !on;
+    }
+    applyVars(formVal);
+    applyThemeMeta(formVal('theme'));
+    const bodyRgb = compositeOver(document.body, [255, 255, 255]);
+    const mainRgb = compositeOver(mainEl, bodyRgb);
+    document.documentElement.style.setProperty('--main-eff', 'rgb(' + mainRgb.map(Math.round).join(' ') + ')');
+    document.documentElement.classList.toggle('on-light', luminance(mainRgb) > 0.6);
+    for (const name of ['theme', 'bodyBg', 'mainBg', 'topBg', 'bottomBg']) syncSwatch(name);
+    codeEl.textContent = exampleCode();
+    document.getElementById('fixedChanged').hidden = elementState() === initialElementState;
+    if (sync !== false) scheduleSync();
+  }
+
+  // ---- Prefill from URL, then initial render (without rewriting the URL) ----
+  for (const key of Object.keys(DEFAULTS)) {
+    const el = form.elements[key];
+    if (!el) continue;
+    if (OPTIONAL.indexOf(key) !== -1) {
+      const raw = params.get(key);
+      const on = raw !== null && raw.trim() !== '';
+      form.elements[key + 'On'].checked = on;
+      el.value = on ? raw.trim() : DEFAULTS[key];
+      continue;
+    }
+    if (el.type === 'checkbox') el.checked = truthy(get(key));
+    else el.value = get(key);
+  }
+  form.querySelectorAll('input[type="range"]').forEach(range => {
+    const out = range.parentElement.querySelector('output');
+    const show = () => { out.textContent = range.value; };
+    range.addEventListener('input', show);
+    show();
+  });
+  const initialElementState = elementState();
+  refresh(false);
+  currentUrl.textContent = location.href;
+
+  form.addEventListener('input', () => refresh());
+  form.addEventListener('change', () => refresh());
+  form.addEventListener('submit', e => e.preventDefault());
+  form.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.type === 'text') {
+      e.preventDefault();
+      clearTimeout(syncTimer);
+      syncUrl();
+      location.reload();
+    }
+  });
+
+  // ---- Buttons ----
+  document.getElementById('reloadBtn').addEventListener('click', function () {
+    clearTimeout(syncTimer);
+    syncUrl();
+    location.reload();
+  });
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    location.href = location.pathname;
+  });
+  document.getElementById('copyBtn').addEventListener('click', function () {
+    const btn = this;
+    clearTimeout(syncTimer);
+    syncUrl();
+    navigator.clipboard.writeText(location.href).then(
+      function () { btn.textContent = 'Copied!'; setTimeout(function () { btn.textContent = 'Copy URL'; }, 1200); },
+      function () { prompt('Copy this URL:', location.href); }
+    );
+  });
+
+})();
+</script>
+</body>
+</html>
