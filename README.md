@@ -1,5 +1,7 @@
 # Safari Status Bar Color Debugger
 
+https://mizumaki.github.io/safari-status-bar-tint-debugger/
+
 A single-file, dependency-free HTML page for testing how Safari tints its own UI — the status bar area and toolbars — based on page content. Inspired by [andesco/safari-color-tinting](https://github.com/andesco/safari-color-tinting).
 
 Safari tints its UI from colors it samples out of the page — historically also from the `theme-color` meta tag (iOS 15+) — including fixed-position elements near the viewport edges. Every factor involved in that decision is exposed here as a URL parameter with a live editor on top.
